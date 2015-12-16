@@ -26,7 +26,7 @@ Why does the program counter have 16 bits when every other register has 8 bits? 
 
 Now why does the program counter start with a value of 0x0200 or greater? And what’s this about it constantly changing? Well, on the 6502, the first 0x01FF bytes of memory are reserved for zero-page memory and the stack, something we’ll discuss later. So, when we choose to load our programs into memory, we have to place it after 0x1FF. Exactly where depends on how a manufacturer chooses to use the chip. On the NES, which uses a 6502 chip, for instance, programs are loaded into memory starting at 0x0600. It’s just important to pick a value and stick with it, setting our PC to that value when execution of our program starts. Why does the program counter constantly change? Well, because we want to go through our program sequentially! After each instruction is run, our program counter is automatically incremented by some amount so that the next instruction can run. How much the program counter increments depends on the instruction length. Some instructions are one byte long, but others can be two, three, or four bytes. We’ll have to think about this later when we code the CPU. Additionally, there are some instructions that directly change the value of the program counter in order to jump execution elsewhere in the code. This simple seeming concept of being able to change the program counter value gives us all of our control flow statements in programming, like if statements, for loops, and while loops. 
 
-### Making an emulator
+### What does our emulator need?
 
 Now that we’ve discussed some aspects of the CPU, we actually have enough to start thinking about how we plan on implementing it. Let’s break our program down into smaller parts. We’ll need:
 
@@ -35,3 +35,31 @@ Now that we’ve discussed some aspects of the CPU, we actually have enough to s
 * The emulator itself- something that fetches instructions from memory based on the program counter value and executes fetched instructions, changing the state of the registers and memory appropriately.
 
 The third part is the most complex, so we’ll start by walking through what it takes to model the hardware state of the 6502 and to emulate execution of instructions. 
+
+### Modeling the 6502
+
+First, we need to figure out what we need to represent the hardware state of the 6502 in order to emulate it. Based on our discussion so far, we need to represent the registers and the memory. So, we can start with a simple program that declares all of these things and write a getCPU function that returns a struct representing the hardware state of our emulated 6502. The example code below is in C.
+
+    typedef struct cpu {
+        uint16_t PC; //PC stands for program counter
+        //8 bit registers
+        int8_t status;
+        int8_t stack; 
+        int8_t x;
+        int8_t y;
+        int8_t accum;
+        //hardware memory
+        int8_t *memory;
+    } CPU; 
+
+    CPU * getCPU(){
+        CPU *c = malloc(sizeof(CPU));
+        c->PC = 0x600; //set program counter to start at 0x600 in memory
+        c->stack = 0xFF; //initialize stack pointer to 0xFF (we’ll discuss this later)
+        c->status = 0b00100000 //set unused bit to 1 (we’ll discuss this later)
+        //initialize address space
+        int MEMORY_SIZE = 65536;
+        int8_t *m = calloc(MEMORY_SIZE,sizeof(int8_t));
+        c-> memory = m;
+        return c;
+    }
