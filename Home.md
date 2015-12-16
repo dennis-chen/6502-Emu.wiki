@@ -71,7 +71,7 @@ Note that our CPU has five eight bit registers. The five registers are the X, Y,
 
 where the letter above each bit denotes what flag that bit represents (In this case, C represents Carry flag), and the ACCUMULATOR register looks like this:
 
-    0b11111111 ;equivalent to 0xFF
+    0b11111111 //equivalent to 0xFF
 
 performing ASL in the accumulator addressing mode changes the state of the ACCUMULATOR to
 
