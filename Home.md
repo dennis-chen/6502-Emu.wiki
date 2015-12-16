@@ -8,8 +8,9 @@ This guide is for people who want to write a really rudimentary emulator for the
 
 6502 assembly code that we write looks like this:
 
- LDX #$00
- LDY #$00
+` LDX #0
+
+LDY #0`
 
 This assembly program loads the value of zero into the X and Y registers of the 6502 CPU. If you aren’t familiar with registers, think of them as the scratch space that a CPU uses to do its calculations. The 6502 instruction set, or all of the possible programming instructions you can give the CPU (LDX and LDY are two such instructions) has instructions for reading from memory into the registers or scratch space, performing manipulations on values in the scratch space, and writing values from this scratch space back out to memory. 
 
