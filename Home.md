@@ -1,4 +1,4 @@
-### Introduction: Who is This Guide For?
+## Introduction: Who is This Guide For?
 
 This guide is for people who want to write a really rudimentary emulator for the 6502 CPU. While much of this guide is related to the CPU and programming language we chose to implement our emulator in, there are a lot of computer architecture and emulation concepts that you might find interesting. If you’re comfortable with a programming language and you’ve heard some computer architecture terms before, this guide should be interesting to you! We’ll walk you through the process we went through in writing a primitive 6502 emulator, and discuss some computer architecture concepts along the way. This is only a surface level treatment of the topic, and this guide does not cover things like cycle timing emulation. We hope that this will be a useful resource for someone trying to get started writing a small emulator on their own. Please feel free to email us if you spot errors!
 
@@ -166,7 +166,7 @@ Picked the instructions you plan on implementing? Good! Now head on over to this
 
 **Q: How should I structure the instruction functions I write?**
 
-A: There are many ways to do it! If you’re curious about how we chose to do it, we copied the code structure of fogleman’s implementation of a 6502 emulator in go. Our function declarations for each instruction function look like this:
+A: There are many ways to do it! If you’re curious about how we chose to do it, we copied the code structure of [fogleman’s implementation of a 6502 emulator in go](https://github.com/fogleman/nes/blob/master/nes/cpu.go). Our function declarations for each instruction function look like this:
 
     void instructionName(CPU *c, OP_CODE_INFO *o);
 
@@ -192,3 +192,181 @@ Each instruction function examines the OP_CODE_INFO struct for the information i
 The reason for structuring the code this way is to move code that deals with addressing modes out of instruction implementations. Without using this OP_CODE_INFO struct pattern, we would have to write a bajillion functions that are small variations of the same instruction, like ldxImmediate, ldxZeroPage, and so on. The only reason that the addressing mode is available in the OP_CODE_INFO struct at all (as a MODE enum) is that this separation of concerns breaks down with a few odd instructions like LSR and ASL. These instructions have addressing mode dependent behavior even after the operand has been fetched.
 
 If this doesn’t entirely make sense at this point, don’t worry! Just know that if you follow along with this scheme, you should ignore addressing mode dependent behavior for now and trust that some other part of the program will use the addressing mode to load the correct values into the ‘operand’ and ‘address’ in the OP_CODE_INFO struct. Don’t use the mode information at all except in the ASL, LSR, ROL, or ROR instructions!
+
+### Program Execution
+
+We have a struct object that represents the hardware state of our emulator, and instruction implementations that change the hardware state. What do we still need? An assembler to turn assembly code into hex code, and a loader to put that hex code into the memory of our emulated CPU. You can find an assembler online instead of writing your own for now, and there is a section below on writing a loader if you need help on getting started with it. The rest of this section is written with the assumption that you have those two components figured out.
+
+Now we want to emulate execution of a program on the 6502. This means that we’ll need our program to do the following in a loop:
+
+1. Fetch a hex value from the memory location specified by the program counter
+2. Figure out which addressing mode and instruction are represented by that hex value
+3. Based on the addressing mode, load ‘address’ and ‘operand’ into the OP_CODE_INFO struct
+4. Increment the program counter by the appropriate amount
+5. Call the function that corresponds to the instruction, passing it the OP_CODE_INFO
+
+Fetching the hex value from memory is straightforward, especially if we’ve implemented a function to read from memory.
+
+    uint8_t hexInstruction = read(c, c->PC);
+
+We can figure out the instruction and addressing mode represented by this hexInstruction by using lookup tables, which are arrays we index into using the hexInstruction value. The arrays contain the addressing mode or instruction represented by the hex value. The values that should go into the lookup tables can be found in [fogleman’s implementation of a 6502 emulator in go](https://github.com/fogleman/nes/blob/master/nes/cpu.go), so you can skip the tedious step of filling out the lookup tables by hand.
+
+    uint8_t addressingModes[256] = {
+        6, 7, 6, 7, 11, 11, 11, 11, 6, 5, 4, 5, 1, 1, 1, 1,
+        ….
+        //the addressingModes lookup table. Values here are enums that map to modes. 
+        //For example, 1 represents modeAbsolute and 5 represents modeImmediate.
+    };
+    
+    void (*hexToFunction[256])(CPU *c, OP_CODE_INFO *o) = {
+        brk, ora, fut, fut, fut, ora, asl, fut,
+        ….
+       //lookup table of function pointers. maps from hex val to the
+       //function that will execute the instruction represented by the
+       //hex val
+    };
+
+
+The hexToFunction lookup table has some weird looking syntax and is more difficult to understand. We chose to put function pointers in it that would point to the correct function to call to execute an instruction. This seems strange at first, but it saves us the effort of having to do it the roundabout way. WIthout function pointers, we’d have to return enums from the lookup table, and do a giant case switch statement on the return value that then calls the appropriate functions. 
+
+So far so good! Now we want to create a OP_CODE_INFO struct that we will pass to our instruction functions when called. Again, the OP_CODE_INFO struct looks like this:
+
+    typedef struct op_code_info {
+        //holds information that instructions need to execute
+        int8_t operand;
+        //address that operand was fetched from
+        uint16_t address;
+        //enum describing addressing mode (immediate, zero indexed, etc.)
+        MODE mode;
+    } OP_CODE_INFO;
+
+To fill in the operand and address, we set up a switch case structure based on the addressing mode, and put the operand and address into the struct according to the addressing mode descriptions which can be found [here](http://nesdev.com/6502.txt). Here’s a short example which includes the Immediate addressing mode.
+
+    switch(mode){
+            …. 
+            case modeImmediate:
+                address = c->PC + 1;
+                operand = c->addressSpace[address];
+                o = getOP_CODE_INFO(operand, address, mode);
+                break;
+             …
+    }
+
+After creating the OP_CODE_INFO struct, the PC should be incremented at this point. The reason we choose to do this before executing the instruction is that there are some instructions which change the PC, like jmp. We don’t want to mess this up by changing the PC after an instruction has already changed it! So, it’s easiest to increment the PC at this point in the program. Note that instructions have different sizes so it’s not as straightforward as incrementing the PC by 1. Instead, we’ll need a lookup table that tells us how much we should increment PC, depending on the ‘hexInstruction’ value. 
+
+    c->PC += instructionSizes[hexInstruction]; 
+    //instructionSizes is a lookup table
+
+Finally, we call the function to execute the relevant instruction and change the state of our CPU struct, passing it the CPU and OP_CODE_INFO structs. We get this function using the function pointer lookup table mentioned up above.
+
+    hexToFunction[hexVal](c,o);
+    //c is a pointer to the CPU struct and o is a pointer to the
+    //OP_CODE_INFO struct
+
+And that’s about it! You’ll probably want to develop all of this incrementally, only implementing some of the addressing modes initially and then adding more as you go. You may also have wondered about when 6502 program execution stops and how to have your 6502 program end. Right now it just seems like it would go on forever, or the PC address would increment until it went out of bounds and your emulator crashed. A simple method that works fine for our purposes is to halt execution of our emulator when the PC is equal to or greater than the end of our 6502 program in memory.
+
+In the next two sections we’ll describe writing the assembler and program loader in greater detail, since we glossed over it before.
+
+### Writing the Assembler
+
+As we said before, we want to convert 6502 assembly, which is meant to be human-readable, into 1-byte hex values, which is what the CPU actually reads. Our assembler uses text files as both input and output. This means it doesn’t need to be part of or run at the same time as the CPU - ours is actually a separate Python script. Depending on your implementation, you could also make the assembler part of the CPU or pipe its output directly into the memory loader.
+
+Our assembler must be able to:
+
+* Ignore whitespace and comments:
+While we generally only have one “thing” (command, label, or variable declaration) per line, 6502 assembly is NOT whitespace-sensitive. It allows for any number of tabs or spacing in one line. Lines can also end with a comment, which always starts with a semicolon. We must be able to find the relevant commands in the whitespace.
+
+* Remember labels and variables:
+Instead of having the human programmer memorize memory addresses, just have the computer do it instead! A label is simply a word followed by a colon, typically on its own line. Generally, a label is a jump or branch target, and you can treat them like a function declaration in a higher level language. The syntax for defining a variable is:
+
+        define variableName $memoryAddress ; $memory address is the usual one or two bytes (00 to FFFF)
+
+* Determine the Addressing Mode:
+While it’s not hard to read the opcode, each opcode can have multiple possible addressing modes, each with a different hex value. The CPU determines which addressing mode to use solely by reading the hex value, so it’s important we get this right. Thankfully, each addressing mode for an opcode has a slightly different address format that we can use to distinguish them.
+
+** The Assembling Process**
+
+Our implementation of the assembler runs through the source assembly code twice. In both loops, we trim whitespace from each line, split it into its different words (example: “define” “variable” “$1234”), and keep track of the byte position, which is how many bytes the line is from the beginning of the program.
+
+In the first loop, we specifically look for variables and labels. We keep a dictionary/hash table of variables and their associated values and a dictionary/hash table of labels and their byte position. We need the byte position so we can determine how far back or forward a jump or branch target is.
+
+In the second loop, we ignore labels and variables, only parsing instructions. Whenever we come across an opcode with a label or variable as its target address, we replace the address with our stored value for variables and the difference between our current location and the stored target location for labels. For each instruction, we determine the addressing mode by looking at the address format, then look up the correct hex value to use for that opcode-addressing mode combination. 
+
+The end result is a one-byte hex value for the opcode, followed by one or two bytes for the address. If we have a two-byte value for the address like $1234, we divide it up into one-byte pieces and reverse the order, giving us 34 12. The output hex is what we can load into memory and run on our CPU.
+
+### Writing the Loader
+
+The loader takes in a hex dump file, which is basically the binary bits that the CPU will actually run but written in a text file with 2 digit hexadecimal values separated by spaces. For example, here is Fibonacci assembled from 6502 assembly:
+
+    a2 01 86 00 38 a0 07 98 e9 03 a8 18 a9 02 85 01 a6 01 65 00 85 01 86 00 88 d0 f5
+
+This is all read as a character array. Each non-whitespace character is converted from the hexadecimal value as a character to the corresponding integer. This is done in the get_hex_from_char function:
+
+    int get_hex_from_char(char c) {
+        int hex_val;
+        if (c-'0' >= 0 && c-'0' <= 9) {
+            hex_val = c-'0';
+        } else if (c-'a' >= 0 && c-'f' <= 0) {
+            hex_val = c-'a' + 10;
+        } else {
+            printf("Invalid hex symbol\n");
+            return 0;
+        }
+        return hex_val;
+    }
+
+This function just converts a single character to its integer value assuming that the character is in ASCII. This function only works for lowercase hexadecimal characters, just for simplicity. There is a problem though, the hex dump file uses 2 digit hexadecimal values. That’s addressed using the get_hex_from_chars function:
+
+    int get_hex_from_chars(char *c) {
+        int hex_val = 0, length;
+        int i;
+        for (i = 0; c[i] != '\0' && c[i] != ' ' && c[i] != '\n'; i++)
+            hex_val = get_hex_from_char(c[i]) + (hex_val << 4);
+        return hex_val;
+    }
+
+This function will take in a character array of hexadecimal values separated by spaces and calculate the value of the first hex string that does not contain a whitespace. Each hex character is read and converted to an integer value. The preceding hex value is then bit shifted right by 4, which is the same as multiplying by 16, and then added to the hex value from the current character, until the loop runs into a whitespace character.
+
+With these two functions, it is possible to simply loop through all the characters in a hex dump file, take the returned integer value of each hex substring and put it into the memory space of the 6502 CPU. This rest of the code occurs in the load_program function of load_prog.c.
+
+First, the hex dump file is opened by taking in the second command-line input string as the file path:
+
+    FILE *hex;
+
+    if ( (hex = fopen(argv[1], "r")) == NULL) {
+        printf("Error: unable to open file %s\n", argv[1]);
+        return start;
+    }
+
+This is something that you can dig into much much further. The emulator described here is 
+
+    int16_t load_program(int argc, char **argv, int8_t *mem, int16_t start) {
+        int16_t pc = start;
+        int8_t hex_val;
+
+        unsigned int bufc = 0;
+        char scan_buf[6], val;
+
+        while ((val = getc(hex)) != EOF) {
+            while (val != '\n' && val != ' ' && val != EOF) {
+                scan_buf[bufc++] = val;
+                val = getc(hex);
+            }
+            scan_buf[bufc] = '\0';
+            if (bufc && scan_buf[bufc-1] != ':')
+                mem[pc++] = (int8_t) get_hex_from_chars(scan_buf);
+            bufc = 0;
+        }
+
+        fclose(hex);
+        return pc;
+    }
+
+In the nested while loop, the outer loop gets the next character in the file until it hits the end of the file. The inner loop scans for non-whitespace characters and puts the characters in a small character buffer variable called scan_buf. After the inner loop condition fails-because it encountered a whitespace character- a null character is appended to the character buffer. Some hex dump file generators, like [this one by skilldrick](http://skilldrick.github.io/easy6502/), actually output the program counter at the beginning of each line. The program counters all end with a colon. Thus, all character buffers ending in a colon are ignored with the if statement. The character buffers that do not end with a colon are then converted to an integer value and put into the memory at the start location specified by the function parameter. load_program also returns the end of the loaded program in memory as the index into the memory, so that when the function is called, the end of the program in memory is also known.
+
+### Final Notes
+
+Thanks for thanking the time to read our guide! We hope it had enough helpful pointers to get you started, and that it made 6502 emulation concepts clearer for you. If you enjoyed the project, it’s something that you can dig into much much further. The emulator described here is rudimentary so it doesn’t detect page crossings, emulate timing correctly, and a whole slew of other things. Have fun and keep exploring! 
+
+
+
