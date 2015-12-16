@@ -4,8 +4,6 @@ This guide is for people who want to write a really rudimentary emulator for the
 
 ### What’s the goal?
 
-What’s the goal?
-
 “Emulating the 6502” is a vague sounding statement that doesn’t tell us much about where to start. For our purposes, the goal was to build software that can act like a 6502 CPU. What does the 6502 do? At a high level, it should take 6502 assembly code, execute it, and output the results of running the code. So we’d like our emulator to do all of this too! 
 
 6502 assembly code that we write looks like this:
